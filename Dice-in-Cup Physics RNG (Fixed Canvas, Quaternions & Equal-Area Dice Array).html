@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dice-in-Cup Physics RNG</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.35);
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #4f46e5;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+      margin-top: -6px;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.1);
+      background: #4338ca;
+    }
+
+    #sim-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 320px;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+  <!-- Main Application Shell -->
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col gap-5">
+    <!-- Top Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:px-6 shadow-xl">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 font-mono-tech font-bold text-sm">
+            RNG
+          </span>
+          <h1 class="text-lg sm:text-2xl font-bold tracking-tight text-white">
+            Dice-in-Cup Physics Random Number Generator
+          </h1>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1">
+          Quaternion rigid-body cup &amp; equal-area die array deriving side indices (0..N-1), faces (1..N), and pseudorandom numbers from settled physical states.
+        </p>
+      </div>
+
+      <!-- Live State Badge -->
+      <div class="flex items-center gap-3 self-start md:self-auto">
+        <div id="state-badge" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide border bg-emerald-500/15 text-emerald-300 border-emerald-500/30 transition-colors duration-200">
+          <span id="state-dot" class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+          <span id="state-label">Settled</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary Responsive Grid: Left Canvas & Controls, Right RNG Output & History -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <!-- Left Column: Visual Simulation & Controls (7 cols on lg) -->
+      <section class="lg:col-span-7 flex flex-col gap-4">
+        <!-- Canvas Container -->
+        <div class="relative bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+          <!-- Canvas Top Overlay Info -->
+          <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-900/95 border-b border-slate-800/80 text-xs text-slate-400">
+            <span>Drag or flick cup to shake &bull; Press <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-mono-tech border border-slate-700">Space</kbd> to impulse shake</span>
+            <span id="cup-motion-readout" class="font-mono-tech text-slate-300">Tilt: 0.0&deg; | KE: 0.00</span>
+          </div>
+
+          <!-- Responsive Canvas Wrapper with guaranteed min-height -->
+          <div id="canvas-wrapper" class="relative w-full h-[360px] sm:h-[440px] md:h-[490px] min-h-[320px] bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+            <canvas id="sim-canvas"></canvas>
+
+            <!-- Subtle Bottom Status Pill inside Canvas -->
+            <div id="canvas-banner" class="pointer-events-none absolute bottom-3 left-3 right-3 flex justify-center">
+              <div id="canvas-banner-text" class="px-3.5 py-1.5 rounded-full bg-slate-950/85 backdrop-blur border border-slate-700/70 text-xs text-slate-300 shadow-lg transition-opacity duration-200">
+                Click Shake Cup, drag directly on the cup, or press Spacebar.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Simulation Controls -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col gap-4">
+          <!-- Primary Action Buttons -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button id="shake-btn" type="button" class="sm:col-span-2 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white shadow-lg shadow-indigo-600/25 border border-indigo-400/30 transition cursor-pointer">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+              <span>Shake Cup</span>
+            </button>
+
+            <button id="reset-btn" type="button" class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-semibold text-sm bg-slate-800 hover:bg-slate-700 active:scale-[0.99] text-slate-200 border border-slate-700 transition cursor-pointer">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>Reset Cup</span>
+            </button>
+          </div>
+
+          <!-- Sliders: Shake Intensity & Equal-Area Parameter A -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3.5">
+              <div class="flex items-center justify-between text-xs mb-2">
+                <label for="intensity-slider" class="font-medium text-slate-300">Shake Intensity</label>
+                <span id="intensity-value" class="font-mono-tech font-semibold text-indigo-300">70%</span>
+              </div>
+              <input id="intensity-slider" type="range" min="15" max="100" value="70" class="w-full" />
+              <div class="flex justify-between text-[11px] text-slate-500 mt-1">
+                <span>Gentle</span>
+                <span>Vigorous</span>
+              </div>
+            </div>
+
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3.5">
+              <div class="flex items-center justify-between text-xs mb-2">
+                <label for="area-target-slider" class="font-medium text-slate-300">Equal Perimeter / Area (A)</label>
+                <span id="area-target-label" class="font-mono-tech font-semibold text-indigo-300">120 px</span>
+              </div>
+              <input id="area-target-slider" type="range" min="72" max="192" step="4" value="120" class="w-full" />
+              <div class="flex justify-between text-[11px] text-slate-500 mt-1">
+                <span>Compact (72)</span>
+                <span>Large (192)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dice Array Manager: Add/Remove & Per-Die Side Count (3..64) -->
+          <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3.5 flex flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-semibold text-slate-200">Dice Array &amp; Side Counts (3–64 Sides)</div>
+                <div id="dice-array-summary" class="text-[11px] text-slate-400">Equal perimeter A = &Sigma;L_k across all dice (side length L_k = A / N_k)</div>
+              </div>
+              <div class="flex items-center gap-2">
+                <select id="preset-sides-select" aria-label="Preset die side count" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono-tech text-slate-200 focus:outline-none focus:border-indigo-500">
+                  <option value="4">d4</option>
+                  <option value="6" selected>d6</option>
+                  <option value="8">d8</option>
+                  <option value="10">d10</option>
+                  <option value="12">d12</option>
+                  <option value="20">d20</option>
+                </select>
+                <button id="add-die-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600/30 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-400/40 transition cursor-pointer">
+                  + Add Die
+                </button>
+              </div>
+            </div>
+
+            <div id="dice-array-editor" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <!-- Populated dynamically with dice array items -->
+            </div>
+          </div>
+
+          <!-- Custom Integer Range & Bounciness -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+              <label for="min-int-input" class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">Range Min</label>
+              <input id="min-int-input" type="number" value="1" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-mono-tech text-slate-100 focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+              <label for="max-int-input" class="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">Range Max</label>
+              <input id="max-int-input" type="number" value="100" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-mono-tech text-slate-100 focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+              <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+                <label for="restitution-slider">Bounciness</label>
+                <span id="restitution-label" class="font-mono-tech text-slate-300">0.58</span>
+              </div>
+              <input id="restitution-slider" type="range" min="20" max="85" value="58" class="w-full mt-2" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: RNG Derivation, Telemetry & Roll History (5 cols on lg) -->
+      <aside class="lg:col-span-5 flex flex-col gap-4">
+        <!-- Primary RNG Readout Card -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">
+              Derived Pseudorandom Output
+            </h2>
+            <span id="roll-counter-badge" class="text-xs font-mono-tech px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+              Roll #0
+            </span>
+          </div>
+
+          <!-- Rolled Faces Strip -->
+          <div>
+            <div class="text-xs text-slate-400 mb-2">Settled Die Faces &amp; Sum</div>
+            <div id="faces-display" class="flex flex-wrap items-center gap-2.5">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+
+          <!-- Float [0, 1) and Scaled Integer Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="text-[11px] uppercase tracking-wider text-slate-400">Float in [0, 1)</div>
+              <div id="rng-float-output" class="text-xl sm:text-2xl font-mono-tech font-bold text-indigo-300 mt-1 break-all">
+                0.00000000
+              </div>
+              <div class="text-[11px] text-slate-500 mt-1">State-hash &times; quaternion/pos mix</div>
+            </div>
+
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] uppercase tracking-wider text-slate-400">Mapped Integer</span>
+                <button id="copy-rng-btn" type="button" class="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer">
+                  Copy
+                </button>
+              </div>
+              <div id="rng-int-output" class="text-xl sm:text-2xl font-mono-tech font-bold text-emerald-300 mt-1">
+                &mdash;
+              </div>
+              <div id="rng-range-caption" class="text-[11px] text-slate-500 mt-1">Range [1, 100]</div>
+            </div>
+          </div>
+
+          <!-- Telemetry Readout -->
+          <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3.5">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                Physics Telemetry (Quaternion, Side Index &amp; Ground Gap)
+              </span>
+              <span id="telemetry-status" class="text-[11px] font-mono-tech text-slate-400">Ready</span>
+            </div>
+            <div id="telemetry-grid" class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs font-mono-tech mb-2.5">
+              <div class="text-slate-400">Pos (x, y): <span id="tel-pos" class="text-slate-200">0.0, 0.0</span></div>
+              <div class="text-slate-400">Quat q: <span id="tel-quat" class="text-slate-200">1.00, 0, 0, 0</span></div>
+              <div class="text-slate-400">Vel (vx, vy): <span id="tel-vel" class="text-slate-200">0.00, 0.00</span></div>
+              <div class="text-slate-400">AngVel (&omega;): <span id="tel-omega" class="text-slate-200">0.000</span></div>
+              <div class="col-span-2 text-slate-400 truncate">Seed Digest: <span id="tel-digest" class="text-indigo-300">&mdash;</span></div>
+            </div>
+            <div id="per-die-telemetry-list" class="flex flex-col gap-1.5 border-t border-slate-800/80 pt-2 text-[11px] font-mono-tech">
+              <!-- Populated dynamically for every die in array -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Roll History Log -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">
+              Roll History Log
+            </h2>
+            <button id="clear-history-btn" type="button" class="text-xs text-slate-400 hover:text-rose-300 transition cursor-pointer">
+              Clear Log
+            </button>
+          </div>
+
+          <div id="history-list" class="flex flex-col gap-2 max-h-[320px] overflow-y-auto pr-1">
+            <div id="history-empty" class="text-xs text-slate-500 text-center py-8 border border-dashed border-slate-800 rounded-xl">
+              No settled rolls yet. Shake the cup to generate pseudorandom numbers from physical motion.
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Dice-in-Cup Physics Random Number Generator
+     * -----------------------------------------
+     * - Guaranteed DPR-aware Canvas sizing via ResizeObserver + window resize + fallback min-height.
+     * - Live array of equal-area / equal-perimeter dice with side counts N in [3, 64]
+     *   (L_i = A / N_i, apothem a_i = L_i / (2 * tan(pi / N_i)), circumradius r_i = L_i / (2 * sin(pi / N_i))).
+     * - Unit quaternion orientation q = (w, x, y, z) and angular velocity omega integrated via
+     *   dq/dt = 0.5 * q * (0, omega) with normalization.
+     * - Precalculated side angles theta_k, local outward normals n_k, and resting-side index (0..N-1).
+     * - Equal mass m across all dice; rolling friction scaled from ground-to-closest-flat-side gap.
+     */
+    (function () {
+      "use strict";
+
+      const CONFIG = {
+        gravity: 980,
+        cupWidth: 244,
+        cupHeight: 275,
+        cupWallThickness: 14,
+        defaultPerimeterA: 120,
+        minSides: 3,
+        maxSides: 64,
+        maxDice: 8,
+        dieMass: 1.0,
+        baseRestitution: 0.58,
+        wallFriction: 0.16,
+        rollingFrictionGain: 5.5,
+        minRollingFriction: 0.12,
+        maxRollingFriction: 4.5,
+        settleSpeedThreshold: 14,
+        settleOmegaThreshold: 0.22,
+        settleFramesRequired: 22,
+        maxHistoryItems: 30
+      };
+
+      const PALETTE = [
+        { fill: "#312e81", stroke: "#818cf8", text: "#e0e7ff" },
+        { fill: "#064e3b", stroke: "#34d399", text: "#d1fae5" },
+        { fill: "#7c2d12", stroke: "#fb923c", text: "#ffedd5" },
+        { fill: "#4c1d95", stroke: "#c084fc", text: "#f3e8ff" },
+        { fill: "#831843", stroke: "#f472b6", text: "#fce7f3" },
+        { fill: "#164e63", stroke: "#22d3ee", text: "#cffafe" },
+        { fill: "#713f12", stroke: "#facc15", text: "#fef9c3" },
+        { fill: "#1e3a8a", stroke: "#60a5fa", text: "#dbeafe" }
+      ];
+
+      const dom = {
+        canvas: document.getElementById("sim-canvas"),
+        canvasWrapper: document.getElementById("canvas-wrapper"),
+        bannerText: document.getElementById("canvas-banner-text"),
+        stateBadge: document.getElementById("state-badge"),
+        stateDot: document.getElementById("state-dot"),
+        stateLabel: document.getElementById("state-label"),
+        cupMotionReadout: document.getElementById("cup-motion-readout"),
+        shakeBtn: document.getElementById("shake-btn"),
+        resetBtn: document.getElementById("reset-btn"),
+        intensitySlider: document.getElementById("intensity-slider"),
+        intensityValue: document.getElementById("intensity-value"),
+        areaTargetSlider: document.getElementById("area-target-slider"),
+        areaTargetLabel: document.getElementById("area-target-label"),
+        presetSidesSelect: document.getElementById("preset-sides-select"),
+        addDieBtn: document.getElementById("add-die-btn"),
+        diceArrayEditor: document.getElementById("dice-array-editor"),
+        diceArraySummary: document.getElementById("dice-array-summary"),
+        minIntInput: document.getElementById("min-int-input"),
+        maxIntInput: document.getElementById("max-int-input"),
+        restitutionSlider: document.getElementById("restitution-slider"),
+        restitutionLabel: document.getElementById("restitution-label"),
+        rollCounterBadge: document.getElementById("roll-counter-badge"),
+        facesDisplay: document.getElementById("faces-display"),
+        rngFloatOutput: document.getElementById("rng-float-output"),
+        rngIntOutput: document.getElementById("rng-int-output"),
+        rngRangeCaption: document.getElementById("rng-range-caption"),
+        copyRngBtn: document.getElementById("copy-rng-btn"),
+        telemetryStatus: document.getElementById("telemetry-status"),
+        telPos: document.getElementById("tel-pos"),
+        telQuat: document.getElementById("tel-quat"),
+        telVel: document.getElementById("tel-vel"),
+        telOmega: document.getElementById("tel-omega"),
+        telDigest: document.getElementById("tel-digest"),
+        perDieTelemetryList: document.getElementById("per-die-telemetry-list"),
+        historyList: document.getElementById("history-list"),
+        historyEmpty: document.getElementById("history-empty"),
+        clearHistoryBtn: document.getElementById("clear-history-btn")
+      };
+
+      const ctx = dom.canvas.getContext("2d");
+
+      // Logical canvas CSS dimensions (guaranteed >= 320px height)
+      let viewWidth = 640;
+      let viewHeight = 440;
+      let dpr = 1;
+
+      // Precalculated lookup table cache per side count N:
+      // Each entry k in [0..N-1] stores sideAngle (theta_k), localNormal (nx, ny, nz),
+      // and restingSideIndex = k.
+      const sideLookupCache = new Map();
+
+      function getPrecalculatedSideTable(sides) {
+        const n = clampSides(sides);
+        if (sideLookupCache.has(n)) {
+          return sideLookupCache.get(n);
+        }
+        const entries = [];
+        for (let k = 0; k < n; k++) {
+          // Side k center angle around polygon perimeter
+          const theta = (k * 2 * Math.PI) / n + Math.PI / n;
+          // Outward unit normal in local frame (xy plane + slight z tilt for 3D quaternion richness)
+          const nx = Math.cos(theta);
+          const ny = Math.sin(theta);
+          const nz = 0;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          entries.push({
+            sideIndex: k,
+            faceValue: k + 1,
+            angle: theta,
+            localNormal: { x: nx / len, y: ny / len, z: nz / len }
+          });
+        }
+        sideLookupCache.set(n, entries);
+        return entries;
+      }
+
+      function clampSides(n) {
+        const parsed = Math.round(Number(n));
+        if (!Number.isFinite(parsed)) return 6;
+        return Math.max(CONFIG.minSides, Math.min(CONFIG.maxSides, parsed));
+      }
+
+      // =========================================================================
+      // QUATERNION MATH HELPERS: q = (w, x, y, z)
+      // =========================================================================
+      function quatNormalize(q) {
+        const mag = Math.hypot(q.w, q.x, q.y, q.z);
+        if (!Number.isFinite(mag) || mag < 1e-12) {
+          return { w: 1, x: 0, y: 0, z: 0 };
+        }
+        return { w: q.w / mag, x: q.x / mag, y: q.y / mag, z: q.z / mag };
+      }
+
+      function quatMultiply(a, b) {
+        return {
+          w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+          x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+          y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+          z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        };
+      }
+
+      // Integrates dq/dt = 0.5 * q * (0, omega) over timestep dt
+      function quatIntegrateOmega(q, omegaVec, dt) {
+        const spinQuat = { w: 0, x: omegaVec.x, y: omegaVec.y, z: omegaVec.z };
+        const dq = quatMultiply(q, spinQuat);
+        return quatNormalize({
+          w: q.w + 0.5 * dq.w * dt,
+          x: q.x + 0.5 * dq.x * dt,
+          y: q.y + 0.5 * dq.y * dt,
+          z: q.z + 0.5 * dq.z * dt
+        });
+      }
+
+      // Rotates 3D vector v by unit quaternion q: q * (0, v) * q^-1
+      function quatRotateVec3(q, v) {
+        const qNorm = quatNormalize(q);
+        const qv = { w: 0, x: v.x, y: v.y, z: v.z };
+        const qConj = { w: qNorm.w, x: -qNorm.x, y: -qNorm.y, z: -qNorm.z };
+        const res = quatMultiply(quatMultiply(qNorm, qv), qConj);
+        return { x: res.x, y: res.y, z: res.z };
+      }
+
+      // Extracts planar roll angle around Z from unit quaternion q
+      function quatToPlanarAngle(q) {
+        const siny_cosp = 2 * (q.w * q.z + q.x * q.y);
+        const cosy_cosp = 1 - 2 * (q.y * q.y + q.z * q.z);
+        return Math.atan2(siny_cosp, cosy_cosp);
+      }
+
+      function quatFromPlanarAngle(angle) {
+        const half = angle * 0.5;
+        return quatNormalize({ w: Math.cos(half), x: 0, y: 0, z: Math.sin(half) });
+      }
+
+      // =========================================================================
+      // EQUAL-AREA / EQUAL-PERIMETER GEOMETRY DERIVATION
+      // =========================================================================
+      // Given shared target perimeter/surface measure A and side count N:
+      // Each flat side has equal length L = A / N.
+      // Apothem (distance from center to midpoint of a side): a = L / (2 * tan(pi / N))
+      // Circumradius (distance from center to a vertex): r = L / (2 * sin(pi / N))
+      function computeEqualAreaGeometry(perimeterA, sides) {
+        const n = clampSides(sides);
+        const A = Math.max(40, Number(perimeterA) || CONFIG.defaultPerimeterA);
+        const sideLength = A / n;
+        const apothem = sideLength / (2 * Math.tan(Math.PI / n));
+        const circumradius = sideLength / (2 * Math.sin(Math.PI / n));
+        const momentOfInertia = CONFIG.dieMass * 0.5 * circumradius * circumradius;
+        return {
+          sides: n,
+          perimeterA: A,
+          sideLength,
+          apothem,
+          circumradius,
+          momentOfInertia
+        };
+      }
+
+      // =========================================================================
+      // SIMULATION STATE
+      // =========================================================================
+      let nextDieId = 1;
+
+      const simState = {
+        status: "settled", // "settled" | "shaking" | "settling"
+        rollCount: 0,
+        lastRollTime: null,
+        shakeIntensity: 0.7,
+        perimeterA: CONFIG.defaultPerimeterA,
+        restitution: CONFIG.baseRestitution,
+        settleCounter: 0,
+        lastRng: {
+          floatVal: 0,
+          intVal: null,
+          min: 1,
+          max: 100,
+          digest: "—"
+        },
+        history: [],
+        pointer: {
+          active: false,
+          lastX: 0,
+          lastY: 0,
+          vx: 0,
+          vy: 0
+        },
+        cup: {
+          offsetX: 0,
+          offsetY: 0,
+          vx: 0,
+          vy: 0,
+          angle: 0,
+          omega: 0,
+          targetOffsetX: 0,
+          targetOffsetY: 0,
+          targetAngle: 0
+        },
+        dice: []
+      };
+
+      function createDieBody(sides, indexHint = 0) {
+        const n = clampSides(sides);
+        const geom = computeEqualAreaGeometry(simState.perimeterA, n);
+        const palette = PALETTE[(nextDieId - 1) % PALETTE.length];
+        const spreadOffset = ((indexHint % 3) - 1) * (geom.circumradius * 1.15);
+        const initialAngle = (indexHint * 0.65) % (Math.PI * 2);
+        const q = quatFromPlanarAngle(initialAngle);
+        const sideTable = getPrecalculatedSideTable(n);
+
+        const dieObj = {
+          id: nextDieId++,
+          sides: n,
+          sideLength: geom.sideLength,
+          apothem: geom.apothem,
+          circumradius: geom.circumradius,
+          mass: CONFIG.dieMass,
+          momentOfInertia: geom.momentOfInertia,
+          sideTable,
+          x: spreadOffset,
+          y: -geom.apothem,
+          vx: 0,
+          vy: 0,
+          q,
+          omegaVec: { x: 0, y: 0, z: 0 },
+          sideIndex: 0,
+          face: 1,
+          groundGap: 0,
+          rollingFriction: CONFIG.minRollingFriction,
+          palette
+        };
+
+        const resolved = resolveRestingSideFromQuaternion(dieObj);
+        dieObj.sideIndex = resolved.sideIndex;
+        dieObj.face = resolved.faceValue;
+        return dieObj;
+      }
+
+      function applyEqualAreaToAllDice() {
+        for (const d of simState.dice) {
+          const geom = computeEqualAreaGeometry(simState.perimeterA, d.sides);
+          d.sideLength = geom.sideLength;
+          d.apothem = geom.apothem;
+          d.circumradius = geom.circumradius;
+          d.momentOfInertia = geom.momentOfInertia;
+          d.sideTable = getPrecalculatedSideTable(d.sides);
+        }
+        clampDiceInsideCup();
+        updateDiceArrayEditorUI();
+        updateDiceSummaryUI();
+      }
+
+      function initDiceArray(sideCounts = [6, 12, 20]) {
+        nextDieId = 1;
+        simState.dice = sideCounts.slice(0, CONFIG.maxDice).map((s, idx) => createDieBody(s, idx));
+        layoutDiceInCup();
+        updateDiceArrayEditorUI();
+        updateDiceSummaryUI();
+        syncTelemetryAndFaces();
+      }
+
+      function layoutDiceInCup() {
+        const count = simState.dice.length;
+        if (count === 0) return;
+        const halfInnerW = CONFIG.cupWidth * 0.5 - 22;
+        simState.dice.forEach((d, idx) => {
+          const frac = count === 1 ? 0 : (idx / (count - 1)) * 2 - 1;
+          d.x = frac * halfInnerW * 0.65;
+          d.y = -d.apothem - (idx % 2) * (d.circumradius * 0.35);
+          d.vx = 0;
+          d.vy = 0;
+          d.omegaVec = { x: 0, y: 0, z: 0 };
+          const resolved = resolveRestingSideFromQuaternion(d);
+          d.sideIndex = resolved.sideIndex;
+          d.face = resolved.faceValue;
+          d.groundGap = Math.max(0, Math.abs(d.y) - d.apothem);
+        });
+        clampDiceInsideCup();
+      }
+
+      function resetCupAndDice() {
+        simState.status = "settled";
+        simState.settleCounter = 0;
+        simState.cup.offsetX = 0;
+        simState.cup.offsetY = 0;
+        simState.cup.vx = 0;
+        simState.cup.vy = 0;
+        simState.cup.angle = 0;
+        simState.cup.omega = 0;
+        simState.cup.targetOffsetX = 0;
+        simState.cup.targetOffsetY = 0;
+        simState.cup.targetAngle = 0;
+        layoutDiceInCup();
+        setStatusBadge("settled");
+        setBanner("Cup and dice array reset.");
+        syncTelemetryAndFaces();
+      }
+
+      // =========================================================================
+      // SIDE INDEX (0..N-1) & GROUND-TO-CLOSEST-FLAT-SIDE FRICTION
+      // =========================================================================
+      function resolveRestingSideFromQuaternion(dieObj) {
+        const table = dieObj.sideTable || getPrecalculatedSideTable(dieObj.sides);
+        // Downward ground normal in world space is (0, 1, 0) (pointing toward floor)
+        const worldDown = { x: 0, y: 1, z: 0 };
+        const qInv = { w: dieObj.q.w, x: -dieObj.q.x, y: -dieObj.q.y, z: -dieObj.q.z };
+        const localDown = quatRotateVec3(qInv, worldDown);
+
+        let bestIdx = 0;
+        let bestDot = -Infinity;
+        for (let k = 0; k < table.length; k++) {
+          const n = table[k].localNormal;
+          const dot = n.x * localDown.x + n.y * localDown.y + n.z * localDown.z;
+          if (dot > bestDot) {
+            bestDot = dot;
+            bestIdx = k;
+          }
+        }
+        const chosen = table[bestIdx] || { sideIndex: 0, faceValue: 1 };
+        return {
+          sideIndex: chosen.sideIndex,
+          faceValue: chosen.faceValue,
+          alignment: bestDot
+        };
+      }
+
+      // Computes gap between ground plane (cup-local y = 0) and closest flat side
+      function computeGroundToClosestFlatSideGap(dieObj, localY) {
+        const table = dieObj.sideTable || getPrecalculatedSideTable(dieObj.sides);
+        const qInv = { w: dieObj.q.w, x: -dieObj.q.x, y: -dieObj.q.y, z: -dieObj.q.z };
+        const groundNormalLocal = quatRotateVec3(qInv, {
+          x: Math.sin(simState.cup.angle),
+          y: Math.cos(simState.cup.angle),
+          z: 0
+        });
+
+        let minGap = Infinity;
+        for (let k = 0; k < table.length; k++) {
+          const n = table[k].localNormal;
+          const alignment = n.x * groundNormalLocal.x + n.y * groundNormalLocal.y + n.z * groundNormalLocal.z;
+          const lowestEdgeY = localY + dieObj.apothem * alignment;
+          const gap = Math.abs(lowestEdgeY);
+          if (gap < minGap) {
+            minGap = gap;
+          }
+        }
+        return Number.isFinite(minGap) ? minGap : Math.max(0, Math.abs(localY) - dieObj.apothem);
+      }
+
+      // =========================================================================
+      // CUP IMPULSE & COORDINATE TRANSFORMS
+      // =========================================================================
+      function triggerShakeImpulse(impulseScale = 1.0, dirX = null, dirY = null) {
+        if (simState.dice.length === 0) {
+          setBanner("Add at least one die to the array to roll.");
+          return;
+        }
+        const intensity = simState.shakeIntensity * impulseScale;
+        const angleRand = Math.random() * Math.PI * 2;
+        const ix = dirX !== null ? dirX : Math.cos(angleRand);
+        const iy = dirY !== null ? dirY : Math.sin(angleRand) * 0.75 - 0.35;
+
+        simState.cup.vx += ix * 560 * intensity;
+        simState.cup.vy += iy * 520 * intensity;
+        simState.cup.omega += (Math.random() - 0.5) * 9.5 * intensity;
+
+        for (const d of simState.dice) {
+          d.vx += ix * (340 + Math.random() * 260) * intensity + (Math.random() - 0.5) * 240 * intensity;
+          d.vy += (iy * 340 - 240 - Math.random() * 220) * intensity;
+          d.omegaVec.x += (Math.random() - 0.5) * 14 * intensity;
+          d.omegaVec.y += (Math.random() - 0.5) * 14 * intensity;
+          d.omegaVec.z += (Math.random() - 0.5) * 20 * intensity;
+        }
+
+        simState.status = "shaking";
+        simState.settleCounter = 0;
+        setStatusBadge("shaking");
+        setBanner("Shaking cup — quaternion & flat-side friction active...");
+      }
+
+      function getCupWorldOrigin() {
+        return {
+          x: viewWidth * 0.5 + simState.cup.offsetX,
+          y: viewHeight * 0.5 + 32 + simState.cup.offsetY
+        };
+      }
+
+      function worldToCupLocal(wx, wy, cupX, cupY, cupAngle) {
+        const dx = wx - cupX;
+        const dy = wy - cupY;
+        const cosA = Math.cos(-cupAngle);
+        const sinA = Math.sin(-cupAngle);
+        return {
+          x: dx * cosA - dy * sinA,
+          y: dx * sinA + dy * cosA
+        };
+      }
+
+      function cupLocalToWorld(lx, ly, cupX, cupY, cupAngle) {
+        const cosA = Math.cos(cupAngle);
+        const sinA = Math.sin(cupAngle);
+        return {
+          x: cupX + lx * cosA - ly * sinA,
+          y: cupY + lx * sinA + ly * cosA
+        };
+      }
+
+      function clampDiceInsideCup() {
+        const origin = getCupWorldOrigin();
+        for (const d of simState.dice) {
+          const local = worldToCupLocal(d.x, d.y, origin.x, origin.y, simState.cup.angle);
+          const halfW = CONFIG.cupWidth * 0.5 - d.circumradius * 0.85;
+          const clampedX = Math.max(-halfW, Math.min(halfW, local.x));
+          const clampedY = Math.max(-CONFIG.cupHeight + d.circumradius * 0.85, Math.min(-d.apothem, local.y));
+          const world = cupLocalToWorld(clampedX, clampedY, origin.x, origin.y, simState.cup.angle);
+          d.x = world.x;
+          d.y = world.y;
+        }
+      }
+
+      // =========================================================================
+      // PHYSICS STEP
+      // =========================================================================
+      function stepPhysics(dt) {
+        const clampedDt = Math.min(dt, 0.033);
+        const subSteps = 4;
+        const h = clampedDt / subSteps;
+
+        for (let s = 0; s < subSteps; s++) {
+          // 1. Spring-damper cup motion back toward neutral center
+          const springK = 78;
+          const damping = 11.5;
+          const angSpringK = 85;
+          const angDamping = 12.0;
+
+          const cupAx = -springK * simState.cup.offsetX - damping * simState.cup.vx;
+          const cupAy = -springK * simState.cup.offsetY - damping * simState.cup.vy;
+          simState.cup.vx += cupAx * h;
+          simState.cup.vy += cupAy * h;
+          simState.cup.offsetX += simState.cup.vx * h;
+          simState.cup.offsetY += simState.cup.vy * h;
+
+          const maxCupOffsetX = Math.max(45, viewWidth * 0.24);
+          const maxCupOffsetY = Math.max(35, viewHeight * 0.16);
+          simState.cup.offsetX = Math.max(-maxCupOffsetX, Math.min(maxCupOffsetX, simState.cup.offsetX));
+          simState.cup.offsetY = Math.max(-maxCupOffsetY, Math.min(maxCupOffsetY, simState.cup.offsetY));
+
+          const cupAlpha = -angSpringK * simState.cup.angle - angDamping * simState.cup.omega;
+          simState.cup.omega += cupAlpha * h;
+          simState.cup.angle += simState.cup.omega * h;
+          simState.cup.angle = Math.max(-0.55, Math.min(0.55, simState.cup.angle));
+
+          const origin = getCupWorldOrigin();
+          const halfW = CONFIG.cupWidth * 0.5;
+          const topY = -CONFIG.cupHeight;
+
+          // 2. Integrate each die body (equal mass m across all dice)
+          for (const d of simState.dice) {
+            // Gravity (equal acceleration g since mass m cancels out)
+            d.vy += CONFIG.gravity * h;
+            d.x += d.vx * h;
+            d.y += d.vy * h;
+
+            // Integrate unit quaternion dq/dt = 0.5 * q * (0, omega)
+            d.q = quatIntegrateOmega(d.q, d.omegaVec, h);
+
+            // Transform into cup-local coordinates
+            const local = worldToCupLocal(d.x, d.y, origin.x, origin.y, simState.cup.angle);
+            const rBound = d.circumradius * 0.82;
+            const floorGapLocal = computeGroundToClosestFlatSideGap(d, local.y);
+            d.groundGap = floorGapLocal;
+
+            // Rolling friction scales with proximity of closest flat side to ground
+            const proximity = Math.max(0, Math.min(1, 1 - floorGapLocal / Math.max(2, d.apothem * 0.75)));
+            const rf =
+              CONFIG.minRollingFriction +
+              Math.pow(proximity, 1.4) * CONFIG.rollingFrictionGain;
+            d.rollingFriction = Math.min(CONFIG.maxRollingFriction, rf);
+
+            let collided = false;
+            let lx = local.x;
+            let ly = local.y;
+
+            // Floor collision (cup-local y >= -rBound * 0.65)
+            const floorLimit = -Math.max(4, d.apothem * 0.85);
+            if (ly > floorLimit) {
+              ly = floorLimit;
+              if (d.vy > 0) {
+                d.vy = -d.vy * simState.restitution;
+                if (Math.abs(d.vy) < 22) d.vy = 0;
+                collided = true;
+              }
+              // Ground rolling friction slows horizontal motion and torque
+              const slow = Math.max(0, 1 - d.rollingFriction * h * 2.6);
+              d.vx *= slow;
+              d.omegaVec.x *= slow;
+              d.omegaVec.y *= slow;
+              d.omegaVec.z *= slow;
+            }
+
+            // Left wall collision
+            if (lx < -halfW + rBound) {
+              lx = -halfW + rBound;
+              if (d.vx < 0) {
+                d.vx = -d.vx * simState.restitution + simState.cup.vx * 0.25;
+                d.omegaVec.z += (-d.vx * 0.015) / Math.max(1, d.circumradius);
+                collided = true;
+              }
+            }
+
+            // Right wall collision
+            if (lx > halfW - rBound) {
+              lx = halfW - rBound;
+              if (d.vx > 0) {
+                d.vx = -d.vx * simState.restitution + simState.cup.vx * 0.25;
+                d.omegaVec.z += (-d.vx * 0.015) / Math.max(1, d.circumradius);
+                collided = true;
+              }
+            }
+
+            // Cup ceiling / rim collision
+            if (ly < topY + rBound) {
+              ly = topY + rBound;
+              if (d.vy < 0) {
+                d.vy = -d.vy * simState.restitution;
+                collided = true;
+              }
+            }
+
+            if (collided) {
+              const worldPos = cupLocalToWorld(lx, ly, origin.x, origin.y, simState.cup.angle);
+              d.x = worldPos.x;
+              d.y = worldPos.y;
+            }
+
+            // Mild air/rotational damping
+            const airDamp = Math.max(0, 1 - 0.18 * h);
+            d.vx *= airDamp;
+            d.vy *= airDamp;
+            d.omegaVec.x *= Math.max(0, 1 - d.rollingFriction * 0.45 * h);
+            d.omegaVec.y *= Math.max(0, 1 - d.rollingFriction * 0.45 * h);
+            d.omegaVec.z *= Math.max(0, 1 - d.rollingFriction * 0.55 * h);
+
+            // Update precalculated resting side index (0..N-1) from current quaternion
+            const resolved = resolveRestingSideFromQuaternion(d);
+            d.sideIndex = resolved.sideIndex;
+            d.face = resolved.faceValue;
+          }
+
+          // 3. Pairwise die-to-die elastic/frictional collisions (equal mass m)
+          for (let i = 0; i < simState.dice.length; i++) {
+            for (let j = i + 1; j < simState.dice.length; j++) {
+              const a = simState.dice[i];
+              const b = simState.dice[j];
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const dist = Math.hypot(dx, dy) || 0.001;
+              const minDist = (a.circumradius + b.circumradius) * 0.78;
+              if (dist < minDist) {
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const overlap = (minDist - dist) * 0.5;
+                a.x -= nx * overlap;
+                a.y -= ny * overlap;
+                b.x += nx * overlap;
+                b.y += ny * overlap;
+
+                const rvx = b.vx - a.vx;
+                const rvy = b.vy - a.vy;
+                const velAlongNormal = rvx * nx + rvy * ny;
+                if (velAlongNormal < 0) {
+                  const imp = (-(1 + simState.restitution) * velAlongNormal) * 0.5;
+                  a.vx -= imp * nx;
+                  a.vy -= imp * ny;
+                  b.vx += imp * nx;
+                  b.vy += imp * ny;
+                  a.omegaVec.z -= imp * 0.01;
+                  b.omegaVec.z += imp * 0.01;
+                }
+              }
+            }
+          }
+        }
+
+        // 4. Settling detection
+        if (simState.status === "shaking" || simState.status === "settling") {
+          let maxSpeed = 0;
+          let maxOmega = 0;
+          for (const d of simState.dice) {
+            maxSpeed = Math.max(maxSpeed, Math.hypot(d.vx, d.vy));
+            maxOmega = Math.max(maxOmega, Math.hypot(d.omegaVec.x, d.omegaVec.y, d.omegaVec.z));
+          }
+          const cupSpeed = Math.hypot(simState.cup.vx, simState.cup.vy) + Math.abs(simState.cup.omega) * 40;
+
+          if (
+            maxSpeed < CONFIG.settleSpeedThreshold &&
+            maxOmega < CONFIG.settleOmegaThreshold &&
+            cupSpeed < 24
+          ) {
+            simState.settleCounter++;
+            if (simState.status !== "settling") {
+              simState.status = "settling";
+              setStatusBadge("settling");
+              setBanner("Dice seating onto flat sides...");
+            }
+            if (simState.settleCounter >= CONFIG.settleFramesRequired) {
+              finalizeSettledRoll();
+            }
+          } else {
+            simState.settleCounter = 0;
+            if (simState.status !== "shaking") {
+              simState.status = "shaking";
+              setStatusBadge("shaking");
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // PSEUDORANDOM NUMBER EXTRACTION & TELEMETRY
+      // =========================================================================
+      function mixUint32(h) {
+        let x = h >>> 0;
+        x ^= x >>> 16;
+        x = Math.imul(x, 0x7feb352d);
+        x ^= x >>> 15;
+        x = Math.imul(x, 0x846ca68b);
+        x ^= x >>> 16;
+        return x >>> 0;
+      }
+
+      function finalizeSettledRoll() {
+        simState.status = "settled";
+        simState.settleCounter = 0;
+        simState.rollCount += 1;
+        simState.lastRollTime = new Date();
+
+        // Snap dice slightly closer to ground as rolling friction finishes seating
+        const origin = getCupWorldOrigin();
+        let hash = 0x9e3779b9 ^ (simState.rollCount * 0x85ebca6b);
+
+        for (const d of simState.dice) {
+          d.vx = 0;
+          d.vy = 0;
+          d.omegaVec = { x: 0, y: 0, z: 0 };
+          const local = worldToCupLocal(d.x, d.y, origin.x, origin.y, simState.cup.angle);
+          local.y = Math.min(-d.apothem, local.y);
+          const world = cupLocalToWorld(local.x, local.y, origin.x, origin.y, simState.cup.angle);
+          d.x = world.x;
+          d.y = world.y;
+          d.groundGap = computeGroundToClosestFlatSideGap(d, local.y);
+
+          const resolved = resolveRestingSideFromQuaternion(d);
+          d.sideIndex = resolved.sideIndex;
+          d.face = resolved.faceValue;
+
+          hash = mixUint32(hash ^ d.sideIndex ^ (d.sides * 131));
+          hash = mixUint32(hash ^ Math.round((d.q.w + 1) * 1e6));
+          hash = mixUint32(hash ^ Math.round((d.q.x + 1) * 1e6));
+          hash = mixUint32(hash ^ Math.round((d.q.y + 1) * 1e6));
+          hash = mixUint32(hash ^ Math.round((d.q.z + 1) * 1e6));
+          hash = mixUint32(hash ^ Math.round((d.x + 1000) * 100));
+          hash = mixUint32(hash ^ Math.round((d.y + 1000) * 100));
+        }
+
+        const floatVal = (hash >>> 0) / 4294967296;
+        const { minVal, maxVal, valid } = parseRangeBounds();
+        const intVal = valid ? minVal + Math.floor(floatVal * (maxVal - minVal + 1)) : null;
+        const digest = (hash >>> 0).toString(16).padStart(8, "0").toUpperCase();
+
+        simState.lastRng = {
+          floatVal,
+          intVal,
+          min: minVal,
+          max: maxVal,
+          digest
+        };
+
+        const snapshotFaces = simState.dice.map((d) => ({
+          id: d.id,
+          sides: d.sides,
+          sideIndex: d.sideIndex,
+          face: d.face,
+          gap: d.groundGap,
+          rf: d.rollingFriction,
+          palette: d.palette
+        }));
+
+        simState.history.unshift({
+          rollNumber: simState.rollCount,
+          faces: snapshotFaces,
+          floatVal,
+          intVal,
+          min: minVal,
+          max: maxVal,
+          digest,
+          timeLabel: simState.lastRollTime.toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          })
+        });
+        if (simState.history.length > CONFIG.maxHistoryItems) {
+          simState.history.pop();
+        }
+
+        setStatusBadge("settled");
+        setBanner(`Roll #${simState.rollCount} settled — float ${floatVal.toFixed(6)}${intVal !== null ? ` -> ${intVal}` : ""}`);
+        syncTelemetryAndFaces();
+        renderHistory();
+      }
+
+      function parseRangeBounds() {
+        const rawMin = parseInt(dom.minIntInput.value, 10);
+        const rawMax = parseInt(dom.maxIntInput.value, 10);
+        if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+          return { minVal: 1, maxVal: 100, valid: false };
+        }
+        if (rawMin > rawMax) {
+          return { minVal: rawMax, maxVal: rawMin, valid: true };
+        }
+        return { minVal: rawMin, maxVal: rawMax, valid: true };
+      }
+
+      // =========================================================================
+      // CANVAS RENDERING (ALWAYS DRAWS IMMEDIATELY ON LOAD & EVERY FRAME)
+      // =========================================================================
+      function drawSimulation() {
+        if (!ctx || viewWidth <= 0 || viewHeight <= 0) return;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        // Background gradient
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, viewHeight);
+        bgGrad.addColorStop(0, "#090d16");
+        bgGrad.addColorStop(0.55, "#0f172a");
+        bgGrad.addColorStop(1, "#090d16");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+
+        // Subtle reference grid
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.06)";
+        ctx.lineWidth = 1;
+        const gridStep = 32;
+        for (let gx = gridStep; gx < viewWidth; gx += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, viewHeight);
+          ctx.stroke();
+        }
+        for (let gy = gridStep; gy < viewHeight; gy += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(viewWidth, gy);
+          ctx.stroke();
+        }
+
+        const origin = getCupWorldOrigin();
+        const halfW = CONFIG.cupWidth * 0.5;
+        const topY = -CONFIG.cupHeight;
+        const wallT = CONFIG.cupWallThickness;
+
+        // Draw Cup in its rotated frame
+        ctx.save();
+        ctx.translate(origin.x, origin.y);
+        ctx.rotate(simState.cup.angle);
+
+        // Cup interior shadow
+        ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+        ctx.fillRect(-halfW, topY, CONFIG.cupWidth, CONFIG.cupHeight);
+
+        // Ground line indicator inside cup (y = 0 in cup-local coordinates)
+        ctx.strokeStyle = "rgba(52, 211, 153, 0.45)";
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-halfW + 4, 0);
+        ctx.lineTo(halfW - 4, 0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Cup floor & side walls
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 1.5;
+
+        // Floor
+        ctx.beginPath();
+        ctx.roundRect(-halfW - wallT, 0, CONFIG.cupWidth + wallT * 2, wallT, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Left wall
+        ctx.beginPath();
+        ctx.roundRect(-halfW - wallT, topY, wallT, CONFIG.cupHeight + wallT, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Right wall
+        ctx.beginPath();
+        ctx.roundRect(halfW, topY, wallT, CONFIG.cupHeight + wallT, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Draw each die in the array
+        for (const d of simState.dice) {
+          drawSingleDie(d);
+        }
+
+        // Top-left live status overlay inside canvas
+        const totalKE = simState.dice.reduce((acc, d) => {
+          const v2 = d.vx * d.vx + d.vy * d.vy;
+          const w2 = d.omegaVec.x * d.omegaVec.x + d.omegaVec.y * d.omegaVec.y + d.omegaVec.z * d.omegaVec.z;
+          return acc + 0.5 * d.mass * v2 + 0.5 * d.momentOfInertia * w2;
+        }, 0);
+
+        dom.cupMotionReadout.textContent = `Tilt: ${((simState.cup.angle * 180) / Math.PI).toFixed(1)}° | KE: ${totalKE.toFixed(1)}`;
+
+        ctx.restore();
+      }
+
+      function drawSingleDie(d) {
+        const n = d.sides;
+        const r = d.circumradius;
+        const planarAngle = quatToPlanarAngle(d.q);
+
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(planarAngle);
+
+        // Regular N-gon path normalized by equal perimeter A
+        ctx.beginPath();
+        for (let k = 0; k < n; k++) {
+          const ang = (k * 2 * Math.PI) / n - Math.PI / 2;
+          const vx = Math.cos(ang) * r;
+          const vy = Math.sin(ang) * r;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+
+        ctx.fillStyle = d.palette.fill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = d.palette.stroke;
+        ctx.stroke();
+
+        // Highlight active resting side index k
+        const activeEntry = d.sideTable && d.sideTable[d.sideIndex];
+        if (activeEntry) {
+          const a0 = (d.sideIndex * 2 * Math.PI) / n - Math.PI / 2;
+          const a1 = ((d.sideIndex + 1) * 2 * Math.PI) / n - Math.PI / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a0) * r, Math.sin(a0) * r);
+          ctx.lineTo(Math.cos(a1) * r, Math.sin(a1) * r);
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = "#34d399";
+          ctx.stroke();
+        }
+
+        // Draw face number (1..N) upright
+        ctx.rotate(-planarAngle);
+        ctx.fillStyle = d.palette.text;
+        const fontSize = Math.max(10, Math.min(18, Math.round(r * 0.65)));
+        ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(d.face), 0, 0);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // UI UPDATES & EVENT LISTENERS
+      // =========================================================================
+      function setStatusBadge(status) {
+        if (status === "shaking") {
+          dom.stateBadge.className = "inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide border bg-amber-500/15 text-amber-300 border-amber-500/30 transition-colors duration-200";
+          dom.stateDot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse";
+          dom.stateLabel.textContent = "Shaking";
+        } else if (status === "settling") {
+          dom.stateBadge.className = "inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide border bg-sky-500/15 text-sky-300 border-sky-500/30 transition-colors duration-200";
+          dom.stateDot.className = "h-2.5 w-2.5 rounded-full bg-sky-400 animate-ping";
+          dom.stateLabel.textContent = "Settling";
+        } else {
+          dom.stateBadge.className = "inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide border bg-emerald-500/15 text-emerald-300 border-emerald-500/30 transition-colors duration-200";
+          dom.stateDot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400";
+          dom.stateLabel.textContent = "Settled";
+        }
+      }
+
+      function setBanner(msg) {
+        if (dom.bannerText) {
+          dom.bannerText.textContent = msg;
+        }
+      }
+
+      function updateDiceSummaryUI() {
+        const count = simState.dice.length;
+        const sideList = simState.dice.map((d) => `d${d.sides}`).join(", ") || "none";
+        dom.diceArraySummary.textContent = `${count}/${CONFIG.maxDice} dice (${sideList}) • Equal perimeter A = ${simState.perimeterA} px • Equal mass m = ${CONFIG.dieMass.toFixed(1)}`;
+      }
+
+      function updateDiceArrayEditorUI() {
+        dom.diceArrayEditor.innerHTML = "";
+        simState.dice.forEach((d, idx) => {
+          const item = document.createElement("div");
+          item.className = "flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-2";
+          item.innerHTML = `
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="h-3 w-3 rounded-full shrink-0" style="background:${d.palette.stroke}"></span>
+              <span class="text-xs font-mono-tech text-slate-300 shrink-0">#${d.id}</span>
+              <span class="text-[11px] font-mono-tech text-slate-400 truncate">L=${d.sideLength.toFixed(1)}</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label class="text-[11px] text-slate-400" for="sides-input-${d.id}">N:</label>
+              <input id="sides-input-${d.id}" type="number" min="${CONFIG.minSides}" max="${CONFIG.maxSides}" value="${d.sides}"
+                class="w-14 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1 text-xs font-mono-tech text-slate-100 focus:outline-none focus:border-indigo-500" />
+              <button type="button" data-remove-idx="${idx}" title="Remove die"
+                class="px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition cursor-pointer">
+                &times;
+              </button>
+            </div>
+          `;
+
+          const sideInput = item.querySelector(`#sides-input-${d.id}`);
+          sideInput.addEventListener("change", (ev) => {
+            const nextN = clampSides(ev.target.value);
+            ev.target.value = String(nextN);
+            d.sides = nextN;
+            const geom = computeEqualAreaGeometry(simState.perimeterA, nextN);
+            d.sideLength = geom.sideLength;
+            d.apothem = geom.apothem;
+            d.circumradius = geom.circumradius;
+            d.momentOfInertia = geom.momentOfInertia;
+            d.sideTable = getPrecalculatedSideTable(nextN);
+            const resolved = resolveRestingSideFromQuaternion(d);
+            d.sideIndex = resolved.sideIndex;
+            d.face = resolved.faceValue;
+            updateDiceArrayEditorUI();
+            updateDiceSummaryUI();
+            syncTelemetryAndFaces();
+          });
+
+          const removeBtn = item.querySelector(`[data-remove-idx="${idx}"]`);
+          removeBtn.addEventListener("click", () => {
+            simState.dice.splice(idx, 1);
+            updateDiceArrayEditorUI();
+            updateDiceSummaryUI();
+            syncTelemetryAndFaces();
+          });
+
+          dom.diceArrayEditor.appendChild(item);
+        });
+      }
+
+      function syncTelemetryAndFaces() {
+        dom.rollCounterBadge.textContent = `Roll #${simState.rollCount}`;
+
+        // Faces strip
+        dom.facesDisplay.innerHTML = "";
+        if (simState.dice.length === 0) {
+          dom.facesDisplay.innerHTML = `<span class="text-xs text-slate-500">Array empty — add a die to roll.</span>`;
+        } else {
+          let sumFaces = 0;
+          for (const d of simState.dice) {
+            sumFaces += d.face;
+            const badge = document.createElement("div");
+            badge.className = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono-tech";
+            badge.innerHTML = `
+              <span class="h-2.5 w-2.5 rounded-full" style="background:${d.palette.stroke}"></span>
+              <span class="text-slate-400">d${d.sides}</span>
+              <span class="font-bold text-white text-sm">${d.face}</span>
+              <span class="text-[10px] text-slate-500">[idx:${d.sideIndex}]</span>
+            `;
+            dom.facesDisplay.appendChild(badge);
+          }
+          const sumChip = document.createElement("div");
+          sumChip.className = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-xs font-mono-tech text-indigo-200";
+          sumChip.textContent = `Sum: ${sumFaces}`;
+          dom.facesDisplay.appendChild(sumChip);
+        }
+
+        // RNG outputs
+        const { floatVal, intVal, min, max, digest } = simState.lastRng;
+        dom.rngFloatOutput.textContent = floatVal.toFixed(8);
+        dom.rngIntOutput.textContent = intVal !== null ? String(intVal) : "—";
+        dom.rngRangeCaption.textContent = `Range [${min}, ${max}]`;
+        dom.telDigest.textContent = digest;
+
+        // Primary/first die quaternion & kinematics telemetry
+        const lead = simState.dice[0];
+        if (lead) {
+          const speed = Math.hypot(lead.vx, lead.vy);
+          const omegaMag = Math.hypot(lead.omegaVec.x, lead.omegaVec.y, lead.omegaVec.z);
+          dom.telPos.textContent = `${lead.x.toFixed(1)}, ${lead.y.toFixed(1)}`;
+          dom.telQuat.textContent = `${lead.q.w.toFixed(2)}, ${lead.q.x.toFixed(2)}, ${lead.q.y.toFixed(2)}, ${lead.q.z.toFixed(2)}`;
+          dom.telVel.textContent = `${speed.toFixed(1)} px/s`;
+          dom.telOmega.textContent = `${omegaMag.toFixed(2)} rad/s`;
+        } else {
+          dom.telPos.textContent = "0.0, 0.0";
+          dom.telQuat.textContent = "1.00, 0.00, 0.00, 0.00";
+          dom.telVel.textContent = "0.00";
+          dom.telOmega.textContent = "0.00";
+        }
+
+        dom.telemetryStatus.textContent = simState.status === "settled" ? "Settled" : "Live";
+
+        // Per-die telemetry list
+        dom.perDieTelemetryList.innerHTML = "";
+        for (const d of simState.dice) {
+          const entry = d.sideTable && d.sideTable[d.sideIndex] ? d.sideTable[d.sideIndex] : null;
+          const deg = entry ? ((entry.angle * 180) / Math.PI).toFixed(0) : "0";
+          const gapStr = typeof d.groundGap === "number" ? d.groundGap.toFixed(1) : "0.0";
+          const rfStr = typeof d.rollingFriction === "number" ? d.rollingFriction.toFixed(2) : "0.00";
+          const row = document.createElement("div");
+          row.className = "flex flex-wrap items-center justify-between gap-1 text-slate-300 bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-800/70";
+          row.innerHTML = `
+            <span>#${d.id} <strong class="text-indigo-300">d${d.sides}</strong> idx=<strong>${d.sideIndex}</strong> (${deg}&deg;) &rarr; Face <strong class="text-emerald-300">${d.face}</strong></span>
+            <span class="text-slate-400">gap=${gapStr}px | rf=${rfStr}</span>
+          `;
+          dom.perDieTelemetryList.appendChild(row);
+        }
+      }
+
+      function renderHistory() {
+        dom.historyList.innerHTML = "";
+        if (simState.history.length === 0) {
+          dom.historyList.appendChild(dom.historyEmpty);
+          return;
+        }
+        for (const item of simState.history) {
+          const card = document.createElement("div");
+          card.className = "bg-slate-950/75 border border-slate-800/90 rounded-xl p-3 flex flex-col gap-1.5";
+          const faceSummary = item.faces.map((f) => `d${f.sides}:${f.face}[${f.sideIndex}]`).join(" ");
+          card.innerHTML = `
+            <div class="flex items-center justify-between text-xs font-mono-tech">
+              <span class="font-semibold text-indigo-300">Roll #${item.rollNumber}</span>
+              <span class="text-slate-500">${item.timeLabel}</span>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-xs font-mono-tech">
+              <span class="text-slate-300 truncate">${faceSummary}</span>
+              <span class="font-bold text-emerald-300 shrink-0">${item.intVal !== null ? item.intVal : item.floatVal.toFixed(6)}</span>
+            </div>
+            <div class="text-[11px] font-mono-tech text-slate-500 truncate">
+              f=${item.floatVal.toFixed(8)} &bull; #${item.digest}
+            </div>
+          `;
+          dom.historyList.appendChild(card);
+        }
+      }
+
+      // =========================================================================
+      // RESIZE OBSERVER & DPR SIZING (FIXES BLANK CANVAS ON MOBILE/DESKTOP)
+      // =========================================================================
+      function resizeCanvasToContainer() {
+        if (!dom.canvas || !dom.canvasWrapper) return;
+        const rect = dom.canvasWrapper.getBoundingClientRect();
+        const cssW = Math.max(240, Math.round(rect.width || dom.canvasWrapper.clientWidth || 600));
+        const cssH = Math.max(320, Math.round(rect.height || dom.canvasWrapper.clientHeight || 420));
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+        viewWidth = cssW;
+        viewHeight = cssH;
+
+        dom.canvas.width = Math.round(cssW * dpr);
+        dom.canvas.height = Math.round(cssH * dpr);
+
+        clampDiceInsideCup();
+        drawSimulation();
+      }
+
+      if (typeof ResizeObserver !== "undefined" && dom.canvasWrapper) {
+        const ro = new ResizeObserver(() => {
+          resizeCanvasToContainer();
+        });
+        ro.observe(dom.canvasWrapper);
+      }
+      window.addEventListener("resize", resizeCanvasToContainer);
+      window.addEventListener("orientationchange", () => {
+        setTimeout(resizeCanvasToContainer, 120);
+      });
+
+      // =========================================================================
+      // POINTER / TOUCH / KEYBOARD / CONTROL BINDINGS
+      // =========================================================================
+      dom.shakeBtn.addEventListener("click", () => {
+        triggerShakeImpulse(1.0);
+      });
+
+      dom.resetBtn.addEventListener("click", () => {
+        resetCupAndDice();
+      });
+
+      dom.intensitySlider.addEventListener("input", (e) => {
+        const val = Number(e.target.value);
+        simState.shakeIntensity = val / 100;
+        dom.intensityValue.textContent = `${val}%`;
+      });
+
+      dom.areaTargetSlider.addEventListener("input", (e) => {
+        const val = Number(e.target.value);
+        simState.perimeterA = val;
+        dom.areaTargetLabel.textContent = `${val} px`;
+        applyEqualAreaToAllDice();
+        syncTelemetryAndFaces();
+      });
+
+      dom.restitutionSlider.addEventListener("input", (e) => {
+        const r = Number(e.target.value) / 100;
+        simState.restitution = r;
+        dom.restitutionLabel.textContent = r.toFixed(2);
+      });
+
+      dom.addDieBtn.addEventListener("click", () => {
+        if (simState.dice.length >= CONFIG.maxDice) {
+          setBanner(`Maximum of ${CONFIG.maxDice} dice reached in cup array.`);
+          return;
+        }
+        const selectedSides = clampSides(dom.presetSidesSelect.value);
+        const newDie = createDieBody(selectedSides, simState.dice.length);
+        simState.dice.push(newDie);
+        layoutDiceInCup();
+        updateDiceArrayEditorUI();
+        updateDiceSummaryUI();
+        syncTelemetryAndFaces();
+        setBanner(`Added d${selectedSides} (equal perimeter A=${simState.perimeterA}px).`);
+      });
+
+      dom.minIntInput.addEventListener("input", () => {
+        const { minVal, maxVal, valid } = parseRangeBounds();
+        if (valid && simState.rollCount > 0) {
+          simState.lastRng.min = minVal;
+          simState.lastRng.max = maxVal;
+          simState.lastRng.intVal = minVal + Math.floor(simState.lastRng.floatVal * (maxVal - minVal + 1));
+          syncTelemetryAndFaces();
+        }
+      });
+
+      dom.maxIntInput.addEventListener("input", () => {
+        const { minVal, maxVal, valid } = parseRangeBounds();
+        if (valid && simState.rollCount > 0) {
+          simState.lastRng.min = minVal;
+          simState.lastRng.max = maxVal;
+          simState.lastRng.intVal = minVal + Math.floor(simState.lastRng.floatVal * (maxVal - minVal + 1));
+          syncTelemetryAndFaces();
+        }
+      });
+
+      dom.copyRngBtn.addEventListener("click", () => {
+        const textToCopy = dom.rngIntOutput.textContent !== "—" ? dom.rngIntOutput.textContent : dom.rngFloatOutput.textContent;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(textToCopy).catch(() => {});
+          }
+          const helper = document.createElement("textarea");
+          helper.value = textToCopy;
+          helper.style.position = "fixed";
+          helper.style.opacity = "0";
+          document.body.appendChild(helper);
+          helper.select();
+          document.execCommand("copy");
+          document.body.removeChild(helper);
+          setBanner(`Copied ${textToCopy} to clipboard.`);
+        } catch (_err) {
+          setBanner(`Value: ${textToCopy}`);
+        }
+      });
+
+      dom.clearHistoryBtn.addEventListener("click", () => {
+        simState.history = [];
+        renderHistory();
+      });
+
+      // Drag / flick cup via pointer events
+      dom.canvas.addEventListener("pointerdown", (e) => {
+        const rect = dom.canvas.getBoundingClientRect();
+        simState.pointer.active = true;
+        simState.pointer.lastX = e.clientX - rect.left;
+        simState.pointer.lastY = e.clientY - rect.top;
+        simState.pointer.vx = 0;
+        simState.pointer.vy = 0;
+        if (dom.canvas.setPointerCapture) {
+          try {
+            dom.canvas.setPointerCapture(e.pointerId);
+          } catch (_e) {}
+        }
+      });
+
+      dom.canvas.addEventListener("pointermove", (e) => {
+        if (!simState.pointer.active) return;
+        const rect = dom.canvas.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const dx = px - simState.pointer.lastX;
+        const dy = py - simState.pointer.lastY;
+
+        simState.cup.offsetX += dx * 0.85;
+        simState.cup.offsetY += dy * 0.85;
+        simState.cup.angle += dx * 0.0022;
+        simState.pointer.vx = dx * 36;
+        simState.pointer.vy = dy * 36;
+        simState.pointer.lastX = px;
+        simState.pointer.lastY = py;
+
+        for (const d of simState.dice) {
+          d.vx += dx * 18 * simState.shakeIntensity;
+          d.vy += dy * 18 * simState.shakeIntensity;
+          d.omegaVec.z += (dx * 0.04) * simState.shakeIntensity;
+        }
+
+        if (Math.hypot(dx, dy) > 1.5 && simState.status === "settled") {
+          simState.status = "shaking";
+          simState.settleCounter = 0;
+          setStatusBadge("shaking");
+        }
+      });
+
+      function endPointerDrag() {
+        if (!simState.pointer.active) return;
+        simState.pointer.active = false;
+        const speed = Math.hypot(simState.pointer.vx, simState.pointer.vy);
+        if (speed > 60) {
+          triggerShakeImpulse(Math.min(1.4, speed / 420), simState.pointer.vx / (speed || 1), simState.pointer.vy / (speed || 1));
+        }
+      }
+
+      dom.canvas.addEventListener("pointerup", endPointerDrag);
+      dom.canvas.addEventListener("pointercancel", endPointerDrag);
+
+      // Spacebar shortcut to shake cup (unless typing in an input/select)
+      window.addEventListener("keydown", (e) => {
+        const tag = (e.target && e.target.tagName) || "";
+        if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        if (e.code === "Space") {
+          e.preventDefault();
+          triggerShakeImpulse(1.0);
+        }
+      });
+
+      // =========================================================================
+      // MAIN ANIMATION LOOP
+      // =========================================================================
+      let lastFrameTime = performance.now();
+
+      function tick(now) {
+        const dt = (now - lastFrameTime) / 1000;
+        lastFrameTime = now;
+
+        stepPhysics(dt);
+        drawSimulation();
+
+        if (simState.status !== "settled") {
+          syncTelemetryAndFaces();
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Initialize immediately and draw first frame right away
+      initDiceArray([6, 12, 20]);
+      resizeCanvasToContainer();
+      drawSimulation();
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
